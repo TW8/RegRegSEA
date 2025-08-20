@@ -1,4 +1,4 @@
-# RegRegSEA 1.0.0
+# RegRegSEA 0.9.0 (WIP)
 
 ## Initial Release
 
@@ -6,8 +6,7 @@
 - Core functions for DMR enrichment analysis using LOLA databases
 - Visualization tools for running enrichment score plots
 - Support for parallel processing
-- Integration with fgsea for gene set enrichment analysis
-- Comprehensive documentation and examples
+- Documentation and examples
 
 ### Functions Added
 
