@@ -1,0 +1,43 @@
+Package: RegRegSEA
+Type: Package
+Title: Regulatory Region Set Enrichment Analysis
+Version: 1.0.0
+Authors@R: c(
+    person("Tobias", "Author", email = "tobias@example.com", role = c("aut", "cre")),
+    person("Matthias", "Contributor", email = "matthias@example.com", role = "ctb")
+)
+Description: Performs regulatory region set enrichment analysis (RegRegSEA) for 
+    differential methylation regions (DMRs) using transcription factor binding 
+    site databases. The package integrates with LOLA databases and provides 
+    visualization tools for enrichment analysis results.
+License: MIT + file LICENSE
+Encoding: UTF-8
+LazyData: true
+RoxygenNote: 7.3.1
+Depends: 
+    R (>= 4.0.0)
+Imports:
+    dplyr,
+    GenomicRanges,
+    LOLA,
+    fgsea,
+    data.table,
+    BiocParallel,
+    ggplot2,
+    stringr,
+    patchwork,
+    cowplot,
+    scales
+Suggests:
+    knitr,
+    rmarkdown,
+    testthat (>= 3.0.0)
+VignetteBuilder: knitr
+biocViews: 
+    DNAMethylation,
+    GeneSetEnrichment,
+    GenomeAnnotation,
+    Epigenetics,
+    Transcription
+URL: https://github.com/example/RegRegSEA
+BugReports: https://github.com/example/RegRegSEA/issues
