@@ -1,0 +1,189 @@
+---
+title: "Introduction to RegRegSEA"
+output: rmarkdown::html_vignette
+vignette: >
+  %\VignetteIndexEntry{Introduction to RegRegSEA}
+  %\VignetteEngine{knitr::rmarkdown}
+  %\VignetteEncoding{UTF-8}
+---
+
+```{r, include = FALSE}
+knitr::opts_chunk$set(
+  collapse = TRUE,
+  comment = "#>",
+  eval = FALSE
+)
+```
+
+# Introduction
+
+RegRegSEA (Regulatory Region Set Enrichment Analysis) is an R package for analyzing differential methylation regions (DMRs) to identify enrichment in transcription factor binding sites and other regulatory elements.
+
+## Installation
+
+```{r setup}
+library(RegRegSEA)
+```
+
+## Basic Workflow
+
+The typical RegRegSEA workflow consists of three main steps:
+
+1. **Prepare the LOLA database**
+2. **Run the enrichment analysis**
+3. **Visualize the results**
+
+### Step 1: Prepare LOLA Database
+
+First, load and process the LOLA databases:
+
+```{r database}
+# Prepare LOLA database
+lola_db <- prepareLolaDatabase(
+  lola_core_path = "path/to/lola/core/hg38",
+  lola_ext_path = "path/to/lola/ext/hg38",
+  collections_to_exclude = c("roadmap_epigenomics", "encode_segmentation")
+)
+```
+
+### Step 2: Run RegRegSEA Analysis
+
+Run the enrichment analysis on your DMR data:
+
+```{r analysis}
+# Run RegRegSEA analysis
+results <- runRegRegSEA(
+  dmrs = your_dmr_list,
+  lola_db = lola_db,
+  nPermSimple = 10000,
+  nproc = 4,
+  padj_threshold = 0.05
+)
+
+# Access results
+enrichment_results <- results$results
+rankings <- results$rankings
+pathways <- results$pathways
+```
+
+### Step 3: Visualization
+
+Create running enrichment score plots:
+
+```{r visualization}
+# Create plot data using fgsea
+library(fgsea)
+plot_data <- plotEnrichmentData(
+  pathway = pathways$CD4[["some_tf_pathway.bed"]],
+  stats = rankings$CD4
+)
+
+# Create running enrichment score plot
+plot <- plotRunningEnrichmentScore(
+  plot_data = plot_data,
+  stat_limits = c(-2, 2),
+  celltype = "CD4",
+  color = "red"
+)
+
+print(plot)
+```
+
+## Input Data Requirements
+
+### DMR Data Format
+
+Your DMR data should be provided as a list of GenomicRanges objects, where each object represents a different cell type or condition. Each GenomicRanges object must have the following metadata columns:
+
+- `pval`: P-values for differential methylation (numeric, > 0)
+- `beta`: Beta differences or effect sizes (numeric)
+
+```{r dmr_format}
+# Example DMR data structure
+library(GenomicRanges)
+
+# Create example DMR data
+dmr_cd4 <- GRanges(
+  seqnames = c("chr1", "chr2", "chr3"),
+  ranges = IRanges(start = c(1000, 2000, 3000), width = 200),
+  pval = c(0.001, 0.01, 0.05),
+  beta = c(0.3, -0.2, 0.1)
+)
+
+dmr_cd8 <- GRanges(
+  seqnames = c("chr1", "chr2", "chr4"),
+  ranges = IRanges(start = c(1500, 2500, 4000), width = 200),
+  pval = c(0.005, 0.02, 0.03),
+  beta = c(-0.25, 0.35, -0.15)
+)
+
+# Combine into list
+dmrs <- list(CD4 = dmr_cd4, CD8 = dmr_cd8)
+```
+
+## Advanced Usage
+
+### Filtering Results
+
+You can filter results based on specific criteria:
+
+```{r filtering}
+# Filter for specific transcription factor
+tf_results <- lapply(results$results, function(x) {
+  x[grep("MYC", x$antibody), ]
+})
+
+# Filter by collection
+chip_results <- lapply(results$results, function(x) {
+  x[x$collection == "encode_tfbs", ]
+})
+```
+
+### Multiple Comparisons
+
+For analyzing multiple comparisons simultaneously:
+
+```{r multiple}
+# Define comparisons and cell types
+celltypes <- list(
+  "T3vsT2" = c("CD4", "CD8"),
+  "T2vsT1" = c("CD4", "CD8")
+)
+
+colors <- c("T3vsT2" = "#f0c571", "T2vsT1" = "#e25759")
+
+# Create multiple plots
+multi_plots <- createMultipleRunningESPlots(
+  regregsea_results = results_list,
+  rankings = combined_rankings,
+  tf_name = "SUZ12",
+  celltypes = celltypes,
+  colors = colors
+)
+```
+
+## Troubleshooting
+
+### Common Issues
+
+1. **Zero p-values**: Make sure your p-values are offset from exactly 0.0
+2. **Missing values**: Check that your pval and beta columns don't contain NA values
+3. **Memory issues**: For large datasets, consider using fewer permutations or parallel processing
+
+### Error Messages
+
+- "Small p-values need to be offset from 0": Add a small constant to zero p-values
+- "p-values contain missing values": Remove or impute missing p-values
+- "Beta differences contain missing values": Remove or impute missing beta values
+
+## Citation
+
+If you use RegRegSEA in your research, please cite:
+
+[Citation information to be added]
+
+## Session Information
+
+```{r session}
+sessionInfo()
+```
