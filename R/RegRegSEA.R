@@ -24,15 +24,20 @@ prepareLolaDatabase <- function(lola_core_path, lola_ext_path,
                                                          "ucsc_features", 
                                                          "cistrome_epigenome")) {
   
-  # Load LOLA databases
-  lola_core <- loadRegionDB(lola_core_path)
-  lola_ext <- loadRegionDB(lola_ext_path)
-  
-  # Combine databases
-  combined_regionGRL <- c(lola_core$regionGRL, lola_ext$regionGRL)
-  combined_regionAnno <- rbind(lola_core$regionAnno, lola_ext$regionAnno)
-  combined_collectionAnno <- rbind(lola_core$collectionAnno, lola_ext$collectionAnno)
-  
+  withCallingHandlers({
+    # Load LOLA databases
+    lola_core <- loadRegionDB(lola_core_path)
+    lola_ext <- loadRegionDB(lola_ext_path)
+    
+    # Combine databases
+    combined_regionGRL <- c(lola_core$regionGRL, lola_ext$regionGRL)
+    combined_regionAnno <- rbind(lola_core$regionAnno, lola_ext$regionAnno)
+    combined_collectionAnno <- rbind(lola_core$collectionAnno, lola_ext$collectionAnno)
+  }, warning=function(w) {
+    if (startsWith(conditionMessage(w), "Each of the 2 combined objects has sequence levels not in the other:"))
+      invokeRestart("muffleWarning")
+  })
+
   lola_db_combined <- list(
     regionGRL = combined_regionGRL, 
     regionAnno = combined_regionAnno, 
@@ -65,125 +70,212 @@ prepareLolaDatabase <- function(lola_core_path, lola_ext_path,
   return(lola_db)
 }
 
-#' Create DMR Rankings for RegRegSEA
+
+
+#' Create Ranking for RegRegSEA
 #'
 #' This function processes differential methylation regions (DMRs) and creates
-#' ranked vectors for enrichment analysis.
+#' a ranked vector for enrichment analysis.
 #'
-#' @param dmrs List of GenomicRanges objects containing DMR data
-#' @return List containing ranked vectors for each cell type
+#' @param gr GenomicRanges object containing DMR data (dmrseq output format)
+#' @param rankBy Statistic that should be used for ranking (either "effect size and p-value" or "effect size only")
+#' @return Named and sorted vector of DMRs with ranking score
 #' @export
 #' @importFrom GenomicRanges seqnames start end mcols
 #' @examples
 #' \dontrun{
-#' rankings <- createDMRRankings(dmrs)
+#' ranking <- createRanking(gr)
 #' }
-createDMRRankings <- function(dmrs) {
+createRanking <- function(gr, rankBy = c("effect size and p-value", "effect size only")) {
+
+  # Validate input and args
+  if (min(mcols(gr)$pval) == 0.0) {
+    stop("Small p-values need to be offset from 0.")
+  }
+  if (sum(is.na(mcols(gr)$pval)) > 0) {
+    stop("p-values contain missing values.")
+  }
+  if (sum(is.na(mcols(gr)$beta)) > 0) {
+    stop("Beta differences contain missing values.")
+  }
+  rankBy <- match.arg(rankBy)
+
+  # Create identifiers
+  names(gr) <- paste0(seqnames(gr), ":", start(gr), "-", end(gr))
   
-  # Validate input
-  for (comp in dmrs) {
-    if (min(mcols(comp)$pval) == 0.0) {
-      stop("Small p-values need to be offset from 0.")
-    }
-    if (sum(is.na(mcols(comp)$pval)) > 0) {
-      stop("p-values contain missing values.")
-    }
-    if (sum(is.na(mcols(comp)$beta)) > 0) {
-      stop("Beta differences contain missing values.")
-    }
+  # Calculate ranking scores
+  if (rankBy == "effect size and p-value")
+    gr$rank_score <- gr$beta * (-log10(gr$pval))
+  if (rankBy == "effect size only")
+    gr$rank_score <- gr$beta
+
+  # Create ranked vector for fgsea
+  ranked_vector <- gr$rank_score
+  names(ranked_vector) <- names(gr)
+  ranking <- sort(ranked_vector, decreasing = TRUE)
+  
+  return(ranking)
+}
+
+
+
+#' Map GRanges object to LOLA Region Sets
+#'
+#' This function maps genomic ranges to LOLA database region sets.
+#'
+#' @param gr GRanges object
+#' @param lola_db LOLA database object (from prepareLolaDatabase)
+#' @param minoverlap Minimum overlap for region intersection (default: 1L)
+#' @param maxgap Maximum gap for region intersection (default: -1L)
+#' @return List containing region sets mapped to ranges from gr
+#' @export
+#' @importFrom GenomicRanges findOverlaps seqnames start end
+#' @importFrom S4Vectors queryHits
+#' @examples
+#' \dontrun{
+#' region_sets <- mapGRangesToRegionSets(gr, lola_db)
+#' }
+mapGRangesToRegionSets <- function(gr, lola_db, minoverlap = 1L, maxgap = -1L) {
+  
+  # Input validation
+  if (length(gr) == 0) {
+    stop("GRanges object is empty")
   }
   
-  # Create identifiers and calculate ranking score for DMRs
-  dmrs_processed <- lapply(dmrs, function(gr) {
+  # Create identifiers if not present
+  if (is.null(names(gr))) {
     names(gr) <- paste0(seqnames(gr), ":", start(gr), "-", end(gr))
-    gr$rank_score <- gr$beta * (-log10(gr$pval))
-    gr
+  }
+  
+  # Map genomic ranges to database region sets
+  region_sets <- lapply(seq_along(lola_db$regionGRL), function(i) {
+    lola_regions <- lola_db$regionGRL[[i]]
+    overlaps <- findOverlaps(gr, lola_regions, 
+                             minoverlap = minoverlap, 
+                             maxgap = maxgap)
+    unique(names(gr)[queryHits(overlaps)])
   })
   
-  # Create ranked vectors for fgsea
-  rankings <- lapply(dmrs_processed, function(gr) {
-    ranked_vector <- gr$rank_score
-    names(ranked_vector) <- names(gr)
-    sort(ranked_vector, decreasing = TRUE)
-  })
+  # Set names and filter empty sets
+  names(region_sets) <- lola_db$regionAnno$filename
+  region_sets <- region_sets[sapply(region_sets, length) > 0]
   
-  return(rankings)
+  # Log summary
+  message(sprintf("Mapped %d genomic ranges to %d/%d region sets", 
+                 length(gr), 
+                 length(region_sets), 
+                 length(lola_db$regionGRL)))
+  
+  return(region_sets)
 }
+
+
 
 #' Run RegRegSEA Analysis
 #'
 #' This function performs regulatory region set enrichment analysis (RegRegSEA)
-#' on differential methylation regions using LOLA databases.
+#' on genomic regions using pre-mapped region sets.
 #'
-#' @param dmrs List of GenomicRanges objects containing DMR data with pval and beta columns
-#' @param lola_db LOLA database object (from prepareLolaDatabase)
-#' @param nPermSimple Number of permutations for fgsea (default: 10000)
+#' @param ranking Named and sorted vector of genomic regions and their ranking score
+#' @param region_sets List of region sets (from mapGRangesToRegionSets)
+#' @param lola_db LOLA database object for annotation (from prepareLolaDatabase)
+#' @param nPermSimple Number of permutations (default: 10000)
 #' @param nproc Number of processors for parallel processing (default: 1)
-#' @param padj_threshold Adjusted p-value threshold for significance (default: 0.05)
-#' @return List containing enrichment results for each cell type
+#' @return Data frame with enrichment results
 #' @export
-#' @importFrom GenomicRanges findOverlaps queryHits
 #' @importFrom fgsea fgseaMultilevel
 #' @importFrom data.table as.data.table
-#' @importFrom dplyr %>% filter arrange
+#' @importFrom dplyr rename %>%
 #' @examples
 #' \dontrun{
-#' results <- runRegRegSEA(dmrs, lola_db, nPermSimple = 10000, nproc = 4)
+#' # Step 1: Create ranking and get scored DMRs
+#' ranking <- createRanking(gr)
+#' 
+#' # Step 2: Map DMRs to region sets
+#' region_sets <- mapGRangesToRegionSets(gr, lola_db)
+#' 
+#' # Step 3: Run enrichment analysis
+#' results <- RegRegSEA(ranking, region_sets, lola_db)
 #' }
-runRegRegSEA <- function(dmrs, lola_db, nPermSimple = 10000, nproc = 1, padj_threshold = 0.05) {
+RegRegSEA <- function(ranking, region_sets, lola_db, nPermSimple = 10000, nproc = 1) {
   
-  # Create rankings
-  rankings <- createDMRRankings(dmrs)
-  
-  # Map DMRs to region sets
-  lola_pathways <- lapply(dmrs, function(gr) {
-    names(gr) <- paste0(seqnames(gr), ":", start(gr), "-", end(gr))
-    gr$rank_score <- gr$beta * (-log10(gr$pval))
-    
-    lapply(seq_along(lola_db$regionGRL), function(i) {
-      lola_regions <- lola_db$regionGRL[[i]]
-      overlaps <- findOverlaps(gr, lola_regions, minoverlap = 1)
-      unique(names(gr)[queryHits(overlaps)])
-    })
-  })
-  
-  lola_pathways <- lapply(lola_pathways, function(x) {
-    names(x) <- lola_db$regionAnno$filename
-    x[sapply(x, length) > 0]
-  })
-  
-  # Run fgsea
-  fgsea_results <- list()
-  for (celltype in names(rankings)) {
-    fgsea_results[[celltype]] <- fgseaMultilevel(
-      lola_pathways[[celltype]], 
-      rankings[[celltype]],
-      nPermSimple = nPermSimple, 
-      nproc = nproc
-    )
+  # Input validation
+  if (length(ranking) == 0) {
+    stop("Ranking vector is empty")
+  }
+  if (length(region_sets) == 0) {
+    stop("No region sets provided - check mapGRangesToRegionSets output")
   }
   
-  # Process and annotate results
-  fgsea_results <- lapply(fgsea_results, function(results) {
-    results <- as.data.table(results)
-    results[, description := lola_db$regionAnno$description[match(pathway, lola_db$regionAnno$filename)]]
-    results[, collection := lola_db$regionAnno$collection[match(pathway, lola_db$regionAnno$filename)]]
-    results[, tissue := lola_db$regionAnno$tissue[match(pathway, lola_db$regionAnno$filename)]]
-    results[, dataSource := lola_db$regionAnno$dataSource[match(pathway, lola_db$regionAnno$filename)]]
-    results[, antibody := lola_db$regionAnno$antibody[match(pathway, lola_db$regionAnno$filename)]]
-    results[, cellType := lola_db$regionAnno$cellType[match(pathway, lola_db$regionAnno$filename)]]
-    results[, treatment := lola_db$regionAnno$treatment[match(pathway, lola_db$regionAnno$filename)]]
-    results
-  })
+  # Run fgsea enrichment analysis
+  message("Running enrichment analysis...")
+  results <- fgseaMultilevel(
+    pathways = region_sets, 
+    stats = ranking,
+    nPermSimple = nPermSimple, 
+    nproc = nproc
+  )
   
-  # Filter for significance
-  sig_results <- lapply(fgsea_results, function(x) {
-    x %>% filter(padj < padj_threshold) %>% arrange(NES)
-  })
+  # Convert to data.table for annotation
+  results <- as.data.table(results)
   
+  # Add LOLA database annotations
+  results[, description := lola_db$regionAnno$description[match(pathway, lola_db$regionAnno$filename)]]
+  results[, collection := lola_db$regionAnno$collection[match(pathway, lola_db$regionAnno$filename)]]
+  results[, tissue := lola_db$regionAnno$tissue[match(pathway, lola_db$regionAnno$filename)]]
+  results[, dataSource := lola_db$regionAnno$dataSource[match(pathway, lola_db$regionAnno$filename)]]
+  results[, antibody := lola_db$regionAnno$antibody[match(pathway, lola_db$regionAnno$filename)]]
+  results[, cellType := lola_db$regionAnno$cellType[match(pathway, lola_db$regionAnno$filename)]]
+  results[, treatment := lola_db$regionAnno$treatment[match(pathway, lola_db$regionAnno$filename)]]
+  
+  # Rename pathway column for clarity
+  results <- results %>% rename("regionSet" = "pathway")
+  
+  message(sprintf("Analysis complete: %d region sets tested", nrow(results)))
+  
+  return(results)
+}
+
+
+
+#' Complete RegRegSEA Analysis
+#'
+#' Convenience wrapper function that runs the complete RegRegSEA analysis pipeline
+#' including ranking, region mapping, and enrichment analysis.
+#'
+#' @param gr GenomicRanges object containing DMR data
+#' @param lola_db LOLA database object (from prepareLolaDatabase)
+#' @param rankBy Statistic for ranking (default: "effect size and p-value")
+#' @param nPermSimple Number of permutations for fgsea (default: 10000)
+#' @param nproc Number of processors for parallel processing (default: 1)
+#' @param minoverlap Minimum overlap for region intersection (default: 1L)
+#' @param maxgap Maximum gap for region intersection (default: -1L)
+#' @return List containing enrichment results, region sets, and ranking
+#' @export
+#' @examples
+#' \dontrun{
+#' analysis <- runRegRegSEA(gr, lola_db)
+#' }
+runRegRegSEA <- function(gr, lola_db, 
+                         rankBy = c("effect size and p-value", "effect size only"),
+                         nPermSimple = 10000, nproc = 1,
+                         minoverlap = 1L, maxgap = -1L) {
+  
+  # Step 1: Create ranking
+  message("Creating ranking...")
+  ranking <- createRanking(gr, rankBy)
+  
+  # Step 2: Map DMRs to region sets
+  message("Mapping genomic ranges to region sets...")
+  region_sets <- mapGRangesToRegionSets(gr, lola_db, minoverlap, maxgap)
+  
+  # Step 3: Run enrichment analysis
+  results <- RegRegSEA(ranking, region_sets, lola_db, nPermSimple, nproc)
+  
+  # Return results
   return(list(
-    results = sig_results,
-    rankings = rankings,
-    pathways = lola_pathways
+    results = results,
+    region_sets = region_sets,
+    ranking = ranking
   ))
 }
