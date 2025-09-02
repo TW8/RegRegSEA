@@ -1,6 +1,6 @@
 # RegRegSEA: Regulatory Region Set Enrichment Analysis
 
-RegRegSEA is an R package for performing regulatory region set enrichment analysis on differential methylation regions (DMRs) using transcription factor binding site databases.
+RegRegSEA is an R package for performing regulatory region set enrichment analysis on differentially methylated regions (DMRs) using transcription factor binding site databases.
 
 ## Installation
 
@@ -18,33 +18,37 @@ devtools::install_local("path/to/RegRegSEA")
 - **LOLA Database Integration**: Works with LOLA core and extended databases
 - **Visualization Tools**: Create running enrichment score plots
 - **Parallel Processing**: Support for multi-core processing
-- **Flexible Input**: Accepts GenomicRanges objects with methylation data
+- **Flexible Input**: Accepts GenomicRanges objects with methylation data (dmrseq output format)
 
 ## Quick Start
 
 ```r
 library(RegRegSEA)
+library(dplyr)
 
 # Prepare LOLA database
 lola_db <- prepareLolaDatabase(
-  lola_core_path = "path/to/lola/core",
-  lola_ext_path = "path/to/lola/ext"
+  lola_core_path = "path/to/cached/version/of/lola/core",
+  lola_ext_path = "path/to/cached/version/of/lola/ext"
 )
 
 # Run RegRegSEA analysis
-results <- runRegRegSEA(
-  dmrs = your_dmr_list,
+analysis <- runRegRegSEA(
+  gr = granges_object_with_candidate_dmrs,
   lola_db = lola_db,
   nPermSimple = 10000,
   nproc = 4
 )
 
-# Create visualization
+# Filter significant results
+enriched_region_sets <- analysis$results %>%
+  filter(padj < 0.05)
+
+# Plot running enrichment score of a region set
 plot <- plotRunningEnrichmentScore(
-  plot_data = results$plot_data,
-  stat_limits = c(-2, 2),
-  celltype = "CD4",
-  color = "red"
+  ranking = analysis$ranking,
+  region_sets = analysis$region_sets,
+  region_set_name = "exampleLOLAcollectionName"
 )
 ```
 
