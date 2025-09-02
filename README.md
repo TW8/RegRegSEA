@@ -45,7 +45,7 @@ enriched_region_sets <- analysis$results %>%
   filter(padj < 0.05)
 
 # Plot running enrichment score of a region set
-plot <- plotRunningEnrichmentScore(
+plot <- plotRunningES(
   ranking = analysis$ranking,
   region_sets = analysis$region_sets,
   region_set_name = "exampleLOLAcollectionName"
