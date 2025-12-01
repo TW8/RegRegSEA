@@ -26,7 +26,9 @@ Imports:
     BiocParallel,
     ggplot2,
     patchwork,
-    scales
+    scales,
+    stringr,
+    rlang
 Suggests:
     knitr,
     rmarkdown,

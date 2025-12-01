@@ -171,7 +171,7 @@ mapGRangesToRegionSets <- function(gr, lola_db, minoverlap = 1L, maxgap = -1L) {
 
 
 
-#' Run RegRegSEA Analysis
+#' RegRegSEA Analysis
 #'
 #' This function performs regulatory region set enrichment analysis (RegRegSEA)
 #' on genomic regions using pre-mapped region sets.

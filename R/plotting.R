@@ -128,3 +128,94 @@ plotRunningES <- function(ranking, region_sets, region_set_name,
   
   return(final_plot)
 }
+
+
+
+#' Plot Top Enriched Region Sets
+#'
+#' Filters and plots the top significantly enriched region sets from enrichment results.
+#'
+#' @param results A data frame containing enrichment results (analysis$results). Must contain columns:
+#'   \code{padj}, \code{antibody}, \code{NES}, and \code{description}.
+#' @param n Integer. The number of top region sets to display. Default is 20.
+#' @param filter_by_TF Logical. If \code{TRUE}, selects only the single top region set
+#'   (by absolute NES) for each unique antibody/TF. Default is \code{FALSE}.
+#' @param FDR_cutoff Numeric. The adjusted p-value cutoff for significance.
+#'   Default is 0.05.
+#' @param only_pos Logical. If \code{TRUE}, filters for only positive Normalized
+#'   Enrichment Scores (NES > 0). Default is \code{FALSE}.
+#' @return A \code{ggplot} object representing the bar plot of normalized enrichment scores.
+#' @export
+#' @importFrom dplyr %>% filter group_by slice_max ungroup arrange desc slice_head mutate
+#' @importFrom ggplot2 ggplot aes geom_bar coord_flip scale_fill_manual labs theme_minimal theme element_text
+#' @importFrom stringr str_wrap
+#' @importFrom rlang .data
+#' @examples
+#' # Mock data
+#' df <- data.frame(
+#'   antibody = c("TF_A", "TF_B", "TF_A"),
+#'   NES = c(2.5, -1.8, 1.2),
+#'   padj = c(0.001, 0.04, 0.001),
+#'   description = c("Promoter Region A", "Enhancer Region B", "Promoter Region C")
+#' )
+#'
+#' # Plot top 10 sets
+#' plotTopRegionSets(df, n = 10)
+#'
+plotTopRegionSets <- function(results, n = 20, filter_by_TF = FALSE, FDR_cutoff = 0.05, only_pos = FALSE) {
+
+  # Filter significant region sets
+  results <- results %>%
+    filter(.data$padj < FDR_cutoff)
+
+  if (dim(results)[1] == 0) {
+    stop(sprintf("No significantly enriched region sets found at FDR_cutoff = '%s'", FDR_cutoff))
+  }
+
+  # Filter top sets for each TF/antibody (Optional)
+  if (filter_by_TF) {
+    results <- results %>%
+      group_by(.data$antibody) %>%
+      slice_max(order_by = abs(.data$NES), n = 1, with_ties = F) %>%
+      ungroup()
+  }
+
+  # Filter only for positive NES (enrichment at top of the ranking)
+  if (only_pos) {
+    results <- results %>%
+      filter(.data$NES > 0)
+  }
+
+  # Filter top n region sets
+  results <- results %>%
+    arrange(desc(abs(.data$NES))) %>%
+    slice_head(n = n) %>%
+    arrange(desc(.data$NES))
+
+  # Styling
+  results <- results %>%
+    mutate(NES_sign = ifelse(.data$NES > 0 , "pos. NES", "neg. NES")) %>%
+    mutate(description = str_wrap(.data$description, width = 40))
+
+  # Plotting
+  plot <- ggplot(results, aes(x = reorder(.data$antibody, .data$NES), y = .data$NES, fill = .data$NES_sign)) +
+    geom_bar(stat = "identity", width = 0.7) +
+    coord_flip() +
+    scale_fill_manual(
+      values = c("pos. NES" = "#E57373", "neg. NES" = "#64B5F6"),  # Muted pale red and blue tones
+      drop = F
+    ) +
+    labs(
+      x = "",
+      y = "Normalized Enrichment Score (NES)",
+      fill = ""
+    ) +
+    theme_minimal() +
+    theme(
+      axis.text.y = element_text(size = 12),
+      axis.text.x = element_text(size = 10),
+      legend.position = "top"
+    )
+
+  return(plot)
+}
