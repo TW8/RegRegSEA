@@ -197,8 +197,12 @@ plotTopRegionSets <- function(results, n = 20, filter_by_TF = FALSE, FDR_cutoff 
     mutate(NES_sign = ifelse(.data$NES > 0 , "pos. NES", "neg. NES")) %>%
     mutate(description = str_wrap(.data$description, width = 40))
 
+  # Set factor levels explicitly based on current row order
+  results <- results %>%
+    mutate(antibody = factor(.data$antibody, levels = .data$antibody))
+
   # Plotting
-  plot <- ggplot(results, aes(x = reorder(.data$antibody, .data$NES), y = .data$NES, fill = .data$NES_sign)) +
+  plot <- ggplot(results, aes(x = .data$antibody, y = .data$NES, fill = .data$NES_sign)) +
     geom_bar(stat = "identity", width = 0.7) +
     coord_flip() +
     scale_fill_manual(
