@@ -1,4 +1,4 @@
-#' Plot Running Enrichment Score for RegRegSEA
+#' Plot Running Enrichment Score
 #'
 #' Creates a two-panel plot showing the running enrichment score and 
 #' ranked statistic for a specific region set.
@@ -139,7 +139,8 @@ plotRunningES <- function(ranking, region_sets, region_set_name,
 #'   \code{padj}, \code{antibody}, \code{NES}, and \code{description}.
 #' @param n Integer. The number of top region sets to display. Default is 20.
 #' @param filter_by_TF Logical. If \code{TRUE}, selects only the single top region set
-#'   (by absolute NES) for each unique antibody/TF. Default is \code{FALSE}.
+#'   (by absolute NES) for each unique TF/antibody and plots TF/antibody names instead of region set names.
+#'   Default is \code{FALSE}.
 #' @param FDR_cutoff Numeric. The adjusted p-value cutoff for significance.
 #'   Default is 0.05.
 #' @param only_pos Logical. If \code{TRUE}, filters for only positive Normalized
@@ -164,7 +165,7 @@ plotRunningES <- function(ranking, region_sets, region_set_name,
 #'
 plotTopRegionSets <- function(results, n = 20, filter_by_TF = FALSE, FDR_cutoff = 0.05, only_pos = FALSE) {
 
-  # Filter significant region sets
+  # Filter for significant region sets
   results <- results %>%
     filter(.data$padj < FDR_cutoff)
 
@@ -172,42 +173,49 @@ plotTopRegionSets <- function(results, n = 20, filter_by_TF = FALSE, FDR_cutoff 
     stop(sprintf("No significantly enriched region sets found at FDR_cutoff = '%s'", FDR_cutoff))
   }
 
-  # Filter top sets for each TF/antibody (Optional)
+  # Filter for the top set for each TF/antibody (Optional)
   if (filter_by_TF) {
     results <- results %>%
       group_by(.data$antibody) %>%
-      slice_max(order_by = abs(.data$NES), n = 1, with_ties = F) %>%
+      slice_max(order_by = abs(.data$NES), n = 1, with_ties = FALSE) %>%
       ungroup()
   }
 
-  # Filter only for positive NES (enrichment at top of the ranking)
+  # Filter for only positive NES values (Optional)
   if (only_pos) {
     results <- results %>%
       filter(.data$NES > 0)
   }
 
-  # Filter top n region sets
+  # Filter top n region sets and arrange for plotting
   results <- results %>%
     arrange(desc(abs(.data$NES))) %>%
     slice_head(n = n) %>%
-    arrange(desc(.data$NES))
+    arrange(.data$NES)
 
-  # Styling
-  results <- results %>%
-    mutate(NES_sign = ifelse(.data$NES > 0 , "pos. NES", "neg. NES")) %>%
-    mutate(description = str_wrap(.data$description, width = 40))
+  # If filtering by TF, use TF names for plot labels
+  if (filter_by_TF) {
+    results <- results %>%
+      mutate(plot_label = .data$antibody)
+  } else {
+    results <- results %>%
+      mutate(plot_label = str_wrap(.data$regionSet, width = 40))
+  }
 
-  # Set factor levels explicitly based on current row order
+  # Set factor levels to match the current order and add sign
   results <- results %>%
-    mutate(antibody = factor(.data$antibody, levels = .data$antibody))
+    mutate(
+      plot_label = factor(plot_label, levels = unique(plot_label)),
+      NES_sign = ifelse(.data$NES > 0, "pos. NES", "neg. NES")
+    )
 
   # Plotting
-  plot <- ggplot(results, aes(x = .data$antibody, y = .data$NES, fill = .data$NES_sign)) +
+  plot <- ggplot(results, aes(x = .data$plot_label, y = .data$NES, fill = .data$NES_sign)) +
     geom_bar(stat = "identity", width = 0.7) +
     coord_flip() +
     scale_fill_manual(
-      values = c("pos. NES" = "#E57373", "neg. NES" = "#64B5F6"),  # Muted pale red and blue tones
-      drop = F
+      values = c("pos. NES" = "#E57373", "neg. NES" = "#64B5F6"),
+      drop = FALSE
     ) +
     labs(
       x = "",
@@ -216,8 +224,10 @@ plotTopRegionSets <- function(results, n = 20, filter_by_TF = FALSE, FDR_cutoff 
     ) +
     theme_minimal() +
     theme(
-      axis.text.y = element_text(size = 12),
-      axis.text.x = element_text(size = 10),
+      axis.text.y = element_text(size = 12, face = "bold"),
+      axis.text.x = element_text(size = 11),
+      axis.title = element_text(size = 12),
+      legend.text = element_text(size = 11),
       legend.position = "top"
     )
 

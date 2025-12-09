@@ -1,73 +1,197 @@
-#' Prepare LOLA Database for RegRegSEA Analysis
+#' Load LOLA Database for RegRegSEA
 #'
-#' This function loads and processes LOLA databases, combining core and extended
-#' databases while filtering out specified collections.
+#' This function loads and processes LOLA databases. It always loads the core database
+#' and optionally combines it with the ext database if a path is provided.
+#' By default, it keeps all collections, but can filter for specific ones if requested.
 #'
-#' @param lola_core_path Path to LOLA core database
-#' @param lola_ext_path Path to LOLA extended database
-#' @param collections_to_exclude Character vector of collection names to exclude
-#' @return List containing processed LOLA database with regionGRL, regionAnno, and collectionAnno
+#' @param lola_core_path Path to LOLA core database.
+#' @param lola_ext_path Path to LOLA extended database (optional, default is NULL).
+#' @param collections_to_include Character vector of collection names to include.
+#' If NULL (default), all collections are kept. If provided, the database is filtered
+#' to only contain these collections. If a requested collection is missing, an error is thrown.
+#' @return A list containing three elements:
+#' \describe{
+#'   \item{regionGRL}{A \code{\link[GenomicRanges]{GRangesList}} object containing the genomic regions, split by region set.}
+#'   \item{regionAnno}{A \code{\link[data.table]{data.table}} containing metadata for each region set (name, TF, cell type, etc.).}
+#'   \item{collectionAnno}{A \code{\link[data.table]{data.table}} containing summary information about the collection.}
+#' }
 #' @export
 #' @importFrom LOLA loadRegionDB
 #' @examples
 #' \dontrun{
+#' # Load all collections
+#' lola_db <- prepareLolaDatabase("path/to/lola/core")
+#'
+#' # Load specific collections (throws error if "invalid_col" doesn't exist)
 #' lola_db <- prepareLolaDatabase(
 #'   lola_core_path = "path/to/lola/core",
-#'   lola_ext_path = "path/to/lola/ext",
-#'   collections_to_exclude = c("roadmap_epigenomics", "encode_segmentation")
+#'   collections_to_include = c("codex", "encode_tfbs")
 #' )
 #' }
-prepareLolaDatabase <- function(lola_core_path, lola_ext_path, 
-                               collections_to_exclude = c("roadmap_epigenomics", 
-                                                         "encode_segmentation", 
-                                                         "sheffield_dnase", 
-                                                         "ucsc_features", 
-                                                         "cistrome_epigenome")) {
+prepareLolaDatabase <- function(lola_core_path, 
+                                lola_ext_path = NULL, 
+                                collections_to_include = NULL) {
   
   withCallingHandlers({
-    # Load LOLA databases
-    lola_core <- loadRegionDB(lola_core_path)
-    lola_ext <- loadRegionDB(lola_ext_path)
+    # Load LOLA Core database (always required)
+    lola_db_combined <- loadRegionDB(lola_core_path)
     
-    # Combine databases
-    combined_regionGRL <- c(lola_core$regionGRL, lola_ext$regionGRL)
-    combined_regionAnno <- rbind(lola_core$regionAnno, lola_ext$regionAnno)
-    combined_collectionAnno <- rbind(lola_core$collectionAnno, lola_ext$collectionAnno)
+    # Load and combine LOLA Extended database (only if path is provided)
+    if (!is.null(lola_ext_path)) {
+      lola_ext <- loadRegionDB(lola_ext_path)
+      
+      # Combine databases
+      combined_regionGRL <- c(lola_db_combined$regionGRL, lola_ext$regionGRL)
+      combined_regionAnno <- rbind(lola_db_combined$regionAnno, lola_ext$regionAnno)
+      combined_collectionAnno <- rbind(lola_db_combined$collectionAnno, lola_ext$collectionAnno)
+      
+      lola_db_combined <- list(
+        regionGRL = combined_regionGRL, 
+        regionAnno = combined_regionAnno, 
+        collectionAnno = combined_collectionAnno
+      )
+    }
   }, warning=function(w) {
     if (startsWith(conditionMessage(w), "Each of the 2 combined objects has sequence levels not in the other:"))
       invokeRestart("muffleWarning")
   })
 
-  lola_db_combined <- list(
-    regionGRL = combined_regionGRL, 
-    regionAnno = combined_regionAnno, 
-    collectionAnno = combined_collectionAnno
-  )
+  # Ensure row indices are tracked for proper subsetting later
   lola_db_combined$regionAnno$index <- rownames(lola_db_combined$regionAnno)
   
-  # Filter out specified collections
-  filtered_regionAnno <- lola_db_combined$regionAnno[
-    !lola_db_combined$regionAnno$collection %in% collections_to_exclude, 
-  ]
-  filtered_regionGRL <- lola_db_combined$regionGRL[as.numeric(filtered_regionAnno$index)]
-  filtered_collectionAnno <- lola_db_combined$collectionAnno[
-    !lola_db_combined$collectionAnno$collectionname %in% collections_to_exclude, 
-  ]
+  # Filter logic: Only filter if collections_to_include is NOT null
+  if (!is.null(collections_to_include)) {
+    
+    # 1. Validation: Check if all requested collections exist
+    available_collections <- unique(lola_db_combined$regionAnno$collection)
+    missing_collections <- setdiff(collections_to_include, available_collections)
+    
+    if (length(missing_collections) > 0) {
+      stop(sprintf(
+        "The following requested collections were not found in the LOLA database: %s. Available collections are: %s",
+        paste(missing_collections, collapse = ", "),
+        paste(available_collections, collapse = ", ")
+      ))
+    }
+    
+    # 2. Filter regionAnno
+    filtered_regionAnno <- lola_db_combined$regionAnno[
+      lola_db_combined$regionAnno$collection %in% collections_to_include, 
+    ]
+    
+    # 3. Filter regionGRL using numeric indices
+    filtered_regionGRL <- lola_db_combined$regionGRL[as.numeric(filtered_regionAnno$index)]
+    
+    # 4. Filter collectionAnno
+    filtered_collectionAnno <- lola_db_combined$collectionAnno[
+      lola_db_combined$collectionAnno$collectionname %in% collections_to_include, 
+    ]
+    
+    # Reassemble filtered list
+    lola_db <- list(
+      regionGRL = filtered_regionGRL, 
+      regionAnno = filtered_regionAnno, 
+      collectionAnno = filtered_collectionAnno
+    )
+    
+  } else {
+    # If no filtering requested, use the combined DB as is
+    lola_db <- lola_db_combined
+  }
   
-  lola_db <- list(
-    regionGRL = filtered_regionGRL, 
-    regionAnno = filtered_regionAnno, 
-    collectionAnno = filtered_collectionAnno
-  )
-  
-  # Process JASPAR motif names
+  # Process JASPAR motif names if present (this step applies regardless of filtering)
   jaspar_indices <- which(lola_db$regionAnno$collection == "jaspar_motifs")
   if (length(jaspar_indices) > 0) {
     tf_names <- sub("\\.bed$", "", lola_db$regionAnno$filename[jaspar_indices])
     lola_db$regionAnno$antibody[jaspar_indices] <- tf_names
   }
   
+  lola_db$regionAnno$regionSet <- lola_db$regionAnno$filename
+
   return(lola_db)
+}
+
+
+
+#' Load UniBind BED file for RegRegSEA
+#'
+#' Parses an UniBind BED file into a list structure compatible with RegRegSEA
+#'
+#' @param bed_file Character string. Path to the UniBind BED file.
+#' @param collection_name Character string. Name of the collection (default: "UniBind").
+#' @return A list containing three elements:
+#' \describe{
+#'   \item{regionGRL}{A \code{\link[GenomicRanges]{GRangesList}} object containing the genomic regions, split by region set.}
+#'   \item{regionAnno}{A \code{\link[data.table]{data.table}} containing metadata for each region set (name, TF, cell type, etc.).}
+#'   \item{collectionAnno}{A \code{\link[data.table]{data.table}} containing summary information about the collection.}
+#' }
+#' @details 
+#' The function assumes the BED file follows the UniBind naming convention:
+#' \code{EXPID_BiosampleString_TFName_MotifID}.
+#' @export
+#' @importFrom data.table fread rbindlist data.table
+#' @importFrom GenomicRanges makeGRangesFromDataFrame
+#' @importFrom stringr str_split
+#' @examples
+#' \dontrun{
+#' # Load UniBind Robust collection
+#' db <- prepareUniBindDatabase("path/to/unibind_robust.bed", "UniBind_Robust")
+#' }
+prepareUniBindDatabase <- function(bed_file, collection_name = "UniBind") {
+  
+  # Read relevant BED columns
+  dt <- fread(bed_file, header = FALSE, 
+              select = 1:4, 
+              col.names = c("seqnames", "start", "end", "name"))
+  
+  unique_names <- unique(dt$name)
+  
+  parse_metadata <- function(x) {
+    parts <- str_split(x, "_")[[1]]
+    n_parts <- length(parts)
+    
+    exp_id <- parts[1]
+    motif_id <- parts[n_parts]
+    tf_name <- parts[n_parts - 1]
+    
+    # Cell line String (Indices 2 through N-2)
+    bio_indices <- 2:(n_parts - 2)
+    biosample_raw <- paste(parts[bio_indices], collapse = "_")
+    
+    cell_val <- gsub("-", " ", biosample_raw)
+    cell_val <- trimws(cell_val)
+    
+    return(list(
+      regionSet = x,
+      collection = collection_name,
+      dataSource = "UniBind",
+      antibody = tf_name,
+      cellType = cell_val,
+      tissue = NA_character_,
+      treatment = NA_character_,
+      description = motif_id
+    ))
+  }
+  
+  parsed_list <- lapply(unique_names, parse_metadata)
+  regionAnno <- rbindlist(parsed_list)
+  
+  gr <- makeGRangesFromDataFrame(dt, keep.extra.columns = TRUE)
+  regionGRL <- split(gr, dt$name)
+  
+  # Reorder regionAnno to match regionGRL order
+  regionAnno <- regionAnno[match(names(regionGRL), regionAnno$regionSet), ]
+  
+  collectionAnno <- data.table(
+    collectionname = collection_name,
+    description = "Parsed from UniBind BED"
+  )
+  
+  return(list(
+    regionGRL = regionGRL,
+    regionAnno = regionAnno,
+    collectionAnno = collectionAnno
+  ))
 }
 
 
@@ -124,7 +248,7 @@ createRanking <- function(gr, rankBy = c("effect size and p-value", "effect size
 #' This function maps genomic ranges to LOLA database region sets.
 #'
 #' @param gr GRanges object
-#' @param lola_db LOLA database object (from prepareLolaDatabase)
+#' @param db Region set database object (from prepareLolaDatabase or prepareUniBindDatabase)
 #' @param minoverlap Minimum overlap for region intersection (default: 1L)
 #' @param maxgap Maximum gap for region intersection (default: -1L)
 #' @return List containing region sets mapped to ranges from gr
@@ -133,9 +257,9 @@ createRanking <- function(gr, rankBy = c("effect size and p-value", "effect size
 #' @importFrom S4Vectors queryHits
 #' @examples
 #' \dontrun{
-#' region_sets <- mapGRangesToRegionSets(gr, lola_db)
+#' region_sets <- mapGRangesToRegionSets(gr, db)
 #' }
-mapGRangesToRegionSets <- function(gr, lola_db, minoverlap = 1L, maxgap = -1L) {
+mapGRangesToRegionSets <- function(gr, db, minoverlap = 1L, maxgap = -1L) {
   
   # Input validation
   if (length(gr) == 0) {
@@ -148,23 +272,23 @@ mapGRangesToRegionSets <- function(gr, lola_db, minoverlap = 1L, maxgap = -1L) {
   }
   
   # Map genomic ranges to database region sets
-  region_sets <- lapply(seq_along(lola_db$regionGRL), function(i) {
-    lola_regions <- lola_db$regionGRL[[i]]
-    overlaps <- findOverlaps(gr, lola_regions, 
+  region_sets <- lapply(seq_along(db$regionGRL), function(i) {
+    regions <- db$regionGRL[[i]]
+    overlaps <- findOverlaps(gr, regions, 
                              minoverlap = minoverlap, 
                              maxgap = maxgap)
     unique(names(gr)[queryHits(overlaps)])
   })
   
   # Set names and filter empty sets
-  names(region_sets) <- lola_db$regionAnno$filename
+  names(region_sets) <- db$regionAnno$regionSet
   region_sets <- region_sets[sapply(region_sets, length) > 0]
   
   # Log summary
   message(sprintf("Mapped %d genomic ranges to %d/%d region sets", 
                  length(gr), 
                  length(region_sets), 
-                 length(lola_db$regionGRL)))
+                 length(db$regionGRL)))
   
   return(region_sets)
 }
@@ -178,10 +302,10 @@ mapGRangesToRegionSets <- function(gr, lola_db, minoverlap = 1L, maxgap = -1L) {
 #'
 #' @param ranking Named and sorted vector of genomic regions and their ranking score
 #' @param region_sets List of region sets (from mapGRangesToRegionSets)
-#' @param lola_db LOLA database object for annotation (from prepareLolaDatabase)
+#' @param db Region set database object (from prepareLolaDatabase)
 #' @param nPermSimple Number of permutations (default: 10000)
 #' @param nproc Number of processors for parallel processing (default: 1)
-#' @return Data frame with enrichment results
+#' @return Data frame with RegRegSEA enrichment results
 #' @export
 #' @importFrom fgsea fgseaMultilevel
 #' @importFrom data.table as.data.table
@@ -192,12 +316,12 @@ mapGRangesToRegionSets <- function(gr, lola_db, minoverlap = 1L, maxgap = -1L) {
 #' ranking <- createRanking(gr)
 #' 
 #' # Step 2: Map DMRs to region sets
-#' region_sets <- mapGRangesToRegionSets(gr, lola_db)
+#' region_sets <- mapGRangesToRegionSets(gr, db)
 #' 
 #' # Step 3: Run enrichment analysis
-#' results <- RegRegSEA(ranking, region_sets, lola_db)
+#' results <- RegRegSEA(ranking, region_sets, db)
 #' }
-RegRegSEA <- function(ranking, region_sets, lola_db, nPermSimple = 10000, nproc = 1) {
+RegRegSEA <- function(ranking, region_sets, db, nPermSimple = 10000, nproc = 1, seed = 42) {
   
   # Input validation
   if (length(ranking) == 0) {
@@ -207,6 +331,9 @@ RegRegSEA <- function(ranking, region_sets, lola_db, nPermSimple = 10000, nproc 
     stop("No region sets provided - check mapGRangesToRegionSets output")
   }
   
+  # Seed for reproducible permutations
+  set.seed(seed)
+
   # Run fgsea enrichment analysis
   message("Running enrichment analysis...")
   results <- fgseaMultilevel(
@@ -220,13 +347,13 @@ RegRegSEA <- function(ranking, region_sets, lola_db, nPermSimple = 10000, nproc 
   results <- as.data.table(results)
   
   # Add LOLA database annotations
-  results[, description := lola_db$regionAnno$description[match(pathway, lola_db$regionAnno$filename)]]
-  results[, collection := lola_db$regionAnno$collection[match(pathway, lola_db$regionAnno$filename)]]
-  results[, tissue := lola_db$regionAnno$tissue[match(pathway, lola_db$regionAnno$filename)]]
-  results[, dataSource := lola_db$regionAnno$dataSource[match(pathway, lola_db$regionAnno$filename)]]
-  results[, antibody := lola_db$regionAnno$antibody[match(pathway, lola_db$regionAnno$filename)]]
-  results[, cellType := lola_db$regionAnno$cellType[match(pathway, lola_db$regionAnno$filename)]]
-  results[, treatment := lola_db$regionAnno$treatment[match(pathway, lola_db$regionAnno$filename)]]
+  results[, description := db$regionAnno$description[match(pathway, db$regionAnno$regionSet)]]
+  results[, collection := db$regionAnno$collection[match(pathway, db$regionAnno$regionSet)]]
+  results[, tissue := db$regionAnno$tissue[match(pathway, db$regionAnno$regionSet)]]
+  results[, dataSource := db$regionAnno$dataSource[match(pathway, db$regionAnno$regionSet)]]
+  results[, antibody := db$regionAnno$antibody[match(pathway, db$regionAnno$regionSet)]]
+  results[, cellType := db$regionAnno$cellType[match(pathway, db$regionAnno$regionSet)]]
+  results[, treatment := db$regionAnno$treatment[match(pathway, db$regionAnno$regionSet)]]
   
   # Rename pathway column for clarity
   results <- results %>% rename("regionSet" = "pathway")
@@ -244,7 +371,7 @@ RegRegSEA <- function(ranking, region_sets, lola_db, nPermSimple = 10000, nproc 
 #' including ranking, region mapping, and enrichment analysis.
 #'
 #' @param gr GenomicRanges object containing DMR data
-#' @param lola_db LOLA database object (from prepareLolaDatabase)
+#' @param db Region set database object (from prepareLolaDatabase)
 #' @param rankBy Statistic for ranking (default: "effect size and p-value")
 #' @param nPermSimple Number of permutations for fgsea (default: 10000)
 #' @param nproc Number of processors for parallel processing (default: 1)
@@ -254,9 +381,9 @@ RegRegSEA <- function(ranking, region_sets, lola_db, nPermSimple = 10000, nproc 
 #' @export
 #' @examples
 #' \dontrun{
-#' analysis <- runRegRegSEA(gr, lola_db)
+#' analysis <- runRegRegSEA(gr, db)
 #' }
-runRegRegSEA <- function(gr, lola_db, 
+runRegRegSEA <- function(gr, db, 
                          rankBy = c("effect size and p-value", "effect size only"),
                          nPermSimple = 10000, nproc = 1,
                          minoverlap = 1L, maxgap = -1L) {
@@ -267,12 +394,12 @@ runRegRegSEA <- function(gr, lola_db,
   
   # Step 2: Map DMRs to region sets
   message("Mapping genomic ranges to region sets...")
-  region_sets <- mapGRangesToRegionSets(gr, lola_db, minoverlap, maxgap)
+  region_sets <- mapGRangesToRegionSets(gr, db, minoverlap, maxgap)
   
   # Step 3: Run enrichment analysis
-  results <- RegRegSEA(ranking, region_sets, lola_db, nPermSimple, nproc)
+  results <- RegRegSEA(ranking, region_sets, db, nPermSimple, nproc)
   
-  # Return results
+  # Return full analysis object with results
   return(list(
     results = results,
     region_sets = region_sets,
